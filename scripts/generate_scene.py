@@ -1,37 +1,71 @@
 """
 generate_scene.py
 ==================
-Blender icinde calisir (blender --background --python generate_scene.py -- --count N)
- 
+Blender icinde calisir:
+
+    blender --background --python scripts/generate_scene.py -- --count N --scenario mix
+
 Ne yapar:
 1. Bos bir sahne kurar (gokyuzu + zemin + isik)
-2. Bir drone modelini rastgele konum/aci/olcekte yerlestirir
-3. Kamerayi rastgele bir noktadan drone'a baktirir
-4. RGB render alir
-5. Drone'un ekrandaki 2D kutusunu hesaplayip YOLO formatinda etiket dosyasi yazar
- 
-Bu, MVP (hafta 1) versiyonu: tek drone, basit shader, sabit arka plan renk
-gradyani. Domain randomization (hafta 2) bir sonraki asamada eklenecek.
+2. Bir drone modelini rastgele konum/aciya yerlestirir
+3. Kamerayi secilen SENARYOYA gore konumlandirir (yakin/uzak)
+4. RGB veya Termal render alir
+5. Drone'un 2D kutusunu hesaplayip YOLO etiketi yazar
 """
- 
+
 import bpy
 import sys
 import random
 import math
 import os
- 
+
 # ---------------------------------------------------------------------------
 # Ayarlar
 # ---------------------------------------------------------------------------
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "outputs")
 IMG_DIR = os.path.join(OUTPUT_DIR, "images")
 LABEL_DIR = os.path.join(OUTPUT_DIR, "labels")
-RENDER_RES = (640, 640)  # YOLO icin kare cozunurluk pratik
-DRONE_CLASS_ID = 0  # YOLO'da tek sinifimiz var: "drone"
- 
- 
+RENDER_RES = (640, 640)
+DRONE_CLASS_ID = 0
+
+# bbox filtre esikleri
+MIN_VISIBLE_RATIO = 0.3   # kutunun en az bu kadari kadraj icinde olmali
+MIN_BOX_SIZE = 0.005      # ~3 piksel; bundan kucuk kutular etiketlenmez
+
+# ---------------------------------------------------------------------------
+# SENARYO PRESET'LERI
+# ---------------------------------------------------------------------------
+SCENARIOS = {
+    "standard": {
+        "cam_distance": (4.0, 9.0),      
+        "cam_elevation": (-0.25, 0.55),  
+        "target_offset": 0.12,           
+        "drone_altitude": (1.0, 4.0),    
+    },
+    "long_range": {
+        "cam_distance": (15.0, 60.0),
+        "cam_elevation": (-0.05, 0.35),
+        "target_offset": 0.18,           
+        "drone_altitude": (5.0, 25.0),
+    },
+}
+
+# ---------------------------------------------------------------------------
+# TERMAL HARİTA (Mesh adi -> Sicaklik) 0=soguk/siyah, 1=sicak/beyaz
+# ---------------------------------------------------------------------------
+THERMAL_MAP = [
+    ("rotor",        1.00),  # motorlar: kizgin
+    ("diod",         0.85),
+    ("quadrocopter", 0.30),  # govde: ilik
+    ("sidepart",     0.26),
+    ("cam",          0.22),
+    ("lens",         0.14),
+    ("glass",        0.12),
+    ("leg",          0.10),
+    ("propeller",    0.06),  # pervane: neredeyse ortamla ayni
+]
+
 def get_arg(flag, default):
-    """Komut satirindan '-- --count 10' gibi argumanlari okur."""
     argv = sys.argv
     if "--" in argv:
         argv = argv[argv.index("--") + 1:]
@@ -41,28 +75,66 @@ def get_arg(flag, default):
         idx = argv.index(flag)
         return argv[idx + 1]
     return default
- 
- 
+
+def pick_scenario(mode):
+    if mode == "mix":
+        return random.choice(list(SCENARIOS.keys()))
+    if mode not in SCENARIOS:
+        raise ValueError(f"Bilinmeyen senaryo: {mode}. Secenekler: {list(SCENARIOS)} veya 'mix'")
+    return mode
+
 def clear_scene():
-    """Blender'in varsayilan sahnesini (kup, isik, kamera) temizler."""
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
- 
- 
+
+# --- RGB SAHNE KURULUMU ---
+HDRI_DIR = os.path.join(os.path.dirname(OUTPUT_DIR), "assets", "hdri")
+
 def setup_world():
-    """Basit gradyan gokyuzu arka plani kurar."""
     world = bpy.data.worlds.get("World") or bpy.data.worlds.new("World")
     bpy.context.scene.world = world
     world.use_nodes = True
-    bg = world.node_tree.nodes.get("Background")
-    if bg:
-        # Acik mavi gokyuzu tonu (RGB, alpha)
-        bg.inputs[0].default_value = (0.55, 0.7, 0.9, 1.0)
-        bg.inputs[1].default_value = 1.2  # isik siddeti
- 
- 
+    nt = world.node_tree
+    nt.nodes.clear()
+    
+    bg = nt.nodes.new("ShaderNodeBackground")
+    out = nt.nodes.new("ShaderNodeOutputWorld")
+    nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+
+    hdris = ([f for f in os.listdir(HDRI_DIR)
+              if f.lower().endswith((".hdr", ".exr"))]
+             if os.path.isdir(HDRI_DIR) else [])
+             
+    if hdris:
+        env = nt.nodes.new("ShaderNodeTexEnvironment")
+        env.image = bpy.data.images.load(
+            os.path.join(HDRI_DIR, random.choice(hdris)), check_existing=True)
+        texco = nt.nodes.new("ShaderNodeTexCoord")
+        mapping = nt.nodes.new("ShaderNodeMapping")
+        mapping.inputs["Rotation"].default_value[2] = random.uniform(0, math.pi * 2)
+        nt.links.new(texco.outputs["Generated"], mapping.inputs["Vector"])
+        nt.links.new(mapping.outputs["Vector"], env.inputs["Vector"])
+        nt.links.new(env.outputs["Color"], bg.inputs["Color"])
+        bg.inputs["Strength"].default_value = random.uniform(0.6, 1.3)
+        return True
+    else:
+        sky_type = random.choice(["clear", "overcast", "dusk"])
+        if sky_type == "clear":
+            color = (random.uniform(0.25, 0.5), random.uniform(0.5, 0.75), random.uniform(0.85, 1.0), 1.0)
+            strength = random.uniform(0.8, 1.4)
+        elif sky_type == "overcast":
+            g = random.uniform(0.5, 0.85)
+            color = (g, g, g * random.uniform(0.98, 1.05), 1.0)
+            strength = random.uniform(0.5, 1.0)
+        else:  # dusk
+            color = (random.uniform(0.6, 0.9), random.uniform(0.3, 0.5), random.uniform(0.3, 0.6), 1.0)
+            strength = random.uniform(0.3, 0.6)
+            
+        bg.inputs["Color"].default_value = color
+        bg.inputs["Strength"].default_value = strength
+        return False
+
 def add_sun():
-    """Rastgele aciyla gunes isigi ekler (golgeler her seferinde farkli)."""
     bpy.ops.object.light_add(type="SUN", location=(0, 0, 10))
     sun = bpy.context.object
     sun.rotation_euler = (
@@ -70,25 +142,96 @@ def add_sun():
         random.uniform(-0.5, 0.5),
         random.uniform(0, math.pi * 2),
     )
-    sun.data.energy = random.uniform(2.5, 5.0)
- 
- 
+    sun.data.energy = random.uniform(2.5, 7.0)
+
+def add_ground():
+    """RGB icin yapay zemin iptal edildi (HDRI kullaniliyor)"""
+    pass
+
+# --- TERMAL SAHNE KURULUMU ---
+def apply_thermal_materials(drone):
+    """Tum mesh'lerin malzemesini isim bazli gri emission ile degistirir."""
+    for obj in [drone] + list(drone.children_recursive):
+        if obj.type != "MESH":
+            continue
+            
+        heat = 0.20  # 1. DEĞİŞİKLİK: Varsayılan ısı düşürüldü (soğuk/karanlık gövde)
+        lname = obj.name.lower()
+        for key, val in THERMAL_MAP:
+            if key in lname:
+                heat = val
+                break
+                
+        heat = min(1.0, heat * random.uniform(0.85, 1.15))  # sensor sapmasi
+        
+        mat = bpy.data.materials.new(f"thermal_{obj.name}")
+        mat.use_nodes = True
+        nt = mat.node_tree
+        nt.nodes.clear()
+        
+        em = nt.nodes.new("ShaderNodeEmission")
+        em.inputs["Color"].default_value = (heat, heat, heat, 1.0)
+        
+        # 2. DEĞİŞİKLİK: Sadece çok sıcak olanlar (motorlar) kamerada parlasın (patlasın)
+        em.inputs["Strength"].default_value = 3.0 if heat >= 0.85 else 1.0
+        
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+        
+        obj.data.materials.clear()
+        obj.data.materials.append(mat)
+
+def setup_world_thermal():
+    """Soguk gokyuzu: zifiri karanliga yakin."""
+    world = bpy.data.worlds.get("World") or bpy.data.worlds.new("World")
+    bpy.context.scene.world = world
+    world.use_nodes = True
+    nt = world.node_tree
+    nt.nodes.clear()
+    
+    bg = nt.nodes.new("ShaderNodeBackground")
+    out = nt.nodes.new("ShaderNodeOutputWorld")
+    nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+    
+    # 3. DEĞİŞİKLİK: Gökyüzü iyice karartıldı
+    g = random.uniform(0.0, 0.03)
+    bg.inputs["Color"].default_value = (g, g, g, 1.0)
+    bg.inputs["Strength"].default_value = 1.0
+
+def add_ground_thermal():
+    """Zemin gokyuzunden ilik: koyu gri emission."""
+    bpy.ops.mesh.primitive_plane_add(size=200, location=(0, 0, 0))
+    ground = bpy.context.object
+    ground.name = "ground"
+    
+    mat = bpy.data.materials.new("ground_thermal")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    
+    em = nt.nodes.new("ShaderNodeEmission")
+    
+    # 4. DEĞİŞİKLİK: Zemin koyulaştırıldı
+    g = random.uniform(0.04, 0.12)
+    em.inputs["Color"].default_value = (g, g, g, 1.0)
+    
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+    ground.data.materials.append(mat)
+
+# --- DRONE VE KAMERA ---
 def load_or_placeholder_drone():
-    """
-    Eger models/ klasorunde bir .glb/.fbx model varsa onu yukler.
-    Yoksa basit kup+silindirlerden olusan placeholder bir quadcopter
-    siluetleri yaratir -- boylece pipeline model indirmeden de test edilebilir.
-    """
     models_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
     for fname in os.listdir(models_dir) if os.path.isdir(models_dir) else []:
         if fname.lower().endswith(".glb"):
             bpy.ops.import_scene.gltf(filepath=os.path.join(models_dir, fname))
-            return bpy.context.selected_objects[0]
+            roots = [o for o in bpy.context.selected_objects if o.parent is None]
+            return roots[0] if roots else bpy.context.selected_objects[0]
         if fname.lower().endswith(".fbx"):
             bpy.ops.import_scene.fbx(filepath=os.path.join(models_dir, fname))
-            return bpy.context.selected_objects[0]
- 
-    # Placeholder: govde (kup) + 4 kol (silindir) -- gercek model gelene kadar
+            roots = [o for o in bpy.context.selected_objects if o.parent is None]
+            return roots[0] if roots else bpy.context.selected_objects[0]
+
     bpy.ops.mesh.primitive_cube_add(size=0.3, location=(0, 0, 0))
     body = bpy.context.object
     body.name = "drone_body"
@@ -99,98 +242,153 @@ def load_or_placeholder_drone():
         arm = bpy.context.object
         arm.rotation_euler = (0, math.pi / 2, angle)
         arm.parent = body
+        arm.matrix_parent_inverse = body.matrix_world.inverted()
     return body
- 
- 
-def randomize_drone_pose(drone):
-    """Drone'u sahne icinde rastgele bir konum/aciya yerlestirir."""
-    drone.location = (
-        random.uniform(-2, 2),
-        random.uniform(-2, 2),
-        random.uniform(1, 4),
-    )
+
+def randomize_drone_pose(drone, scenario):
+    drone.rotation_mode = "XYZ"
+    base = drone.rotation_euler.copy()
     drone.rotation_euler = (
-        random.uniform(0, math.pi * 2),
-        random.uniform(0, math.pi * 2),
-        random.uniform(0, math.pi * 2),
+        base.x + random.uniform(-0.45, 0.45),
+        base.y + random.uniform(-0.45, 0.45),
+        base.z + random.uniform(0, math.pi * 2),
     )
- 
- 
-def setup_camera(target):
-    """Kamerayi rastgele bir noktadan drone'a baktirir."""
-    bpy.ops.object.camera_add(location=(
-        random.uniform(-6, 6),
-        random.uniform(-6, -3),
-        random.uniform(1, 5),
+
+def setup_camera(target, scenario):
+    from mathutils import Vector
+    d = random.uniform(*scenario["cam_distance"])
+    azimuth = random.uniform(0, math.pi * 2)
+    elevation = random.uniform(*scenario["cam_elevation"])
+
+    cam_loc = target.location + Vector((
+        d * math.cos(elevation) * math.cos(azimuth),
+        d * math.cos(elevation) * math.sin(azimuth),
+        d * math.sin(elevation),
     ))
+    cam_loc.z = max(cam_loc.z, 0.3) 
+
+    bpy.ops.object.camera_add(location=cam_loc)
     cam = bpy.context.object
     bpy.context.scene.camera = cam
- 
-    # Kamerayi drone'a dogru cevir (basit "track to" mantigi)
-    direction = target.location - cam.location
+
+    s = d * scenario["target_offset"]
+    offset = Vector((
+        random.uniform(-s, s),
+        random.uniform(-s, s),
+        random.uniform(-s * 0.7, s * 0.7),
+    ))
+    direction = (target.location + offset) - cam.location
     rot_quat = direction.to_track_quat("-Z", "Y")
     cam.rotation_euler = rot_quat.to_euler()
     return cam
- 
- 
-def render_image(index):
+
+# --- DOSYA YAZMA İŞLEMLERİ ---
+def render_image(index, prefix="drone"):
     scene = bpy.context.scene
     scene.render.resolution_x, scene.render.resolution_y = RENDER_RES
-    scene.render.filepath = os.path.join(IMG_DIR, f"drone_{index:04d}.png")
+    scene.render.filepath = os.path.join(IMG_DIR, f"{prefix}_{index:04d}.png")
     bpy.ops.render.render(write_still=True)
     return scene.render.filepath
- 
- 
+
 def compute_yolo_bbox(drone, cam, scene):
-    """
-    Drone'un 3D konumunu kameranin gordugu 2D ekran koordinatina projekte eder
-    ve YOLO formatinda (class x_center y_center width height, hepsi 0-1 araliginda)
-    bir kutu hesaplar.
- 
-    Not: Bu basitlestirilmis versiyon, drone'un bounding-box kosesi yerine
-    kaba bir yaricap varsayarak kutu genisligi tahmini yapar. Hafta 2'de
-    gercek mesh sinirlarindan (bound_box) tam projeksiyona gecilecek.
-    """
     from bpy_extras.object_utils import world_to_camera_view
- 
-    co_2d = world_to_camera_view(scene, cam, drone.matrix_world.translation)
-    x, y = co_2d.x, 1 - co_2d.y  # Blender'da Y ekseni ters
- 
-    # Kaba genislik/yukseklik tahmini (drone kamera'ya uzakligina gore kuculur)
-    distance = (drone.location - cam.location).length
-    apparent_size = max(0.02, 1.2 / distance)
- 
-    return DRONE_CLASS_ID, x, y, apparent_size, apparent_size
- 
- 
-def write_label(index, bbox):
+    from mathutils import Vector
+
+    bpy.context.view_layer.update()
+
+    objs = [drone] + list(drone.children_recursive)
+    xs, ys, zs = [], [], []
+    for obj in objs:
+        if obj.type != "MESH":
+            continue
+        for corner in obj.bound_box:
+            world_co = obj.matrix_world @ Vector(corner)
+            co2d = world_to_camera_view(scene, cam, world_co)
+            xs.append(co2d.x)
+            ys.append(1.0 - co2d.y)
+            zs.append(co2d.z)
+
+    if not xs or max(zs) <= 0:
+        return None
+
+    x_min, x_max = min(xs), max(xs)
+    y_min, y_max = min(ys), max(ys)
+
+    cx_min, cx_max = max(0.0, x_min), min(1.0, x_max)
+    cy_min, cy_max = max(0.0, y_min), min(1.0, y_max)
+    if cx_max <= cx_min or cy_max <= cy_min:
+        return None
+
+    w, h = cx_max - cx_min, cy_max - cy_min
+
+    full_area = (x_max - x_min) * (y_max - y_min)
+    visible = (w * h) / max(full_area, 1e-9)
+    if visible < MIN_VISIBLE_RATIO or w < MIN_BOX_SIZE or h < MIN_BOX_SIZE:
+        return None
+
+    x_c = (cx_min + cx_max) / 2
+    y_c = (cy_min + cy_max) / 2
+    return DRONE_CLASS_ID, x_c, y_c, w, h
+
+def write_label(index, bbox, prefix="drone"):
     cls, x, y, w, h = bbox
-    path = os.path.join(LABEL_DIR, f"drone_{index:04d}.txt")
+    path = os.path.join(LABEL_DIR, f"{prefix}_{index:04d}.txt")
     with open(path, "w") as f:
         f.write(f"{cls} {x:.6f} {y:.6f} {w:.6f} {h:.6f}\n")
- 
- 
+
+def write_empty_label(index, prefix="drone"):
+    open(os.path.join(LABEL_DIR, f"{prefix}_{index:04d}.txt"), "w").close()
+
+# --- ANA DÖNGÜ ---
 def main():
     count = int(get_arg("--count", "5"))
+    scenario_mode = get_arg("--scenario", "mix")
+    mode = get_arg("--mode", "rgb")
+    
+    prefix = "thermal" if mode == "thermal" else "drone"
+
+    # Termalde ham kontrast lazim; AgX ton eslemesi griye ezer
+    vs = bpy.context.scene.view_settings
+    vs.view_transform = "Standard" if mode == "thermal" else "AgX"
+    vs.look = "None"
+    
     os.makedirs(IMG_DIR, exist_ok=True)
     os.makedirs(LABEL_DIR, exist_ok=True)
- 
+
     for i in range(count):
+        scen_name = pick_scenario(scenario_mode)
+        scen = SCENARIOS[scen_name]
+
         clear_scene()
-        setup_world()
-        add_sun()
-        drone = load_or_placeholder_drone()
-        randomize_drone_pose(drone)
-        cam = setup_camera(drone)
- 
-        render_image(i)
+        
+        if mode == "thermal":
+            setup_world_thermal()
+            add_ground_thermal()
+            drone = load_or_placeholder_drone()
+            apply_thermal_materials(drone)
+        else:
+            used_hdri = setup_world()
+            add_sun()
+            if not used_hdri:
+                add_ground()
+            drone = load_or_placeholder_drone()
+            
+        randomize_drone_pose(drone, scen)
+        cam = setup_camera(drone, scen)
+
+        render_image(i, prefix)
         bbox = compute_yolo_bbox(drone, cam, bpy.context.scene)
-        write_label(i, bbox)
- 
-        print(f"[{i+1}/{count}] render + etiket tamamlandi")
- 
+        
+        if bbox is None:
+            write_empty_label(i, prefix)
+            print(f"[{i+1}/{count}] ({scen_name}) drone gorunmuyor — bos etiket")
+        else:
+            write_label(i, bbox, prefix)
+            _, _, _, w, h = bbox
+            px = int(max(w, h) * RENDER_RES[0])
+            print(f"[{i+1}/{count}] ({scen_name}) etiket ok — hedef ~{px}px")
+
     print(f"Bitti. Goruntuler: {IMG_DIR}  Etiketler: {LABEL_DIR}")
- 
- 
+
 if __name__ == "__main__":
     main()
