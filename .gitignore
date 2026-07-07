@@ -216,3 +216,22 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# ---- Drone-synth-data: buyuk dosyalar (repoya girmez) ----
+outputs/
+outputs_*/
+dataset/
+runs/
+real_test/
+real_test_curated/
+models/
+models_yedek/
+assets/hdri/
+*.glb
+*.fbx
+*.hdr
+*.exr
+*.pt
+*.png
+*.jpg
+*.jpeg
+*.cache

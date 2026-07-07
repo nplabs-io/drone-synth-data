@@ -1,0 +1,7 @@
+path: D:/Program Files(19)/drone-synth-data/real_test_curated
+train: test/images
+val: valid/images
+test: test/images
+nc: 1
+names:
+  0: drone

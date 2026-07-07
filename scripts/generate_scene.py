@@ -54,15 +54,24 @@ SCENARIOS = {
 # TERMAL HARİTA (Mesh adi -> Sicaklik) 0=soguk/siyah, 1=sicak/beyaz
 # ---------------------------------------------------------------------------
 THERMAL_MAP = [
-    ("rotor",        1.00),  # motorlar: kizgin
+    ("rotor",        1.00),  # Eski beyaz drone motorlari
+    ("object_4",     0.90),  # FPV kol (jibi) - motorlar kol uclarinda, sicak
     ("diod",         0.85),
-    ("quadrocopter", 0.30),  # govde: ilik
+    ("object_6",     0.85),  # FPV ic aksam/elektronik (neibu) - sicak cekirdek
+    ("object_2",     0.45),  # FPV govde
+    ("object_5",     0.45),  # FPV govde (jishen)
+    ("quadrocopter", 0.30),  # Eski beyaz drone govdesi
     ("sidepart",     0.26),
     ("cam",          0.22),
     ("lens",         0.14),
     ("glass",        0.12),
+    ("object_3",     0.12),  # FPV cam (boli)
     ("leg",          0.10),
-    ("propeller",    0.06),  # pervane: neredeyse ortamla ayni
+    ("propeller",    0.06),
+    ("object_7",     0.06),  # FPV pervane (jiangye)
+    ("object_8",     0.06),
+    ("object_9",     0.06),
+    ("object_10",    0.06),
 ]
 
 def get_arg(flag, default):
@@ -221,17 +230,24 @@ def add_ground_thermal():
 
 # --- DRONE VE KAMERA ---
 def load_or_placeholder_drone():
+    import random
     models_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
-    for fname in os.listdir(models_dir) if os.path.isdir(models_dir) else []:
+    candidates = ([f for f in os.listdir(models_dir)
+                   if f.lower().endswith((".glb", ".fbx"))]
+                  if os.path.isdir(models_dir) else [])
+    
+    if candidates:
+        fname = random.choice(candidates)
+        path = os.path.join(models_dir, fname)
         if fname.lower().endswith(".glb"):
-            bpy.ops.import_scene.gltf(filepath=os.path.join(models_dir, fname))
-            roots = [o for o in bpy.context.selected_objects if o.parent is None]
-            return roots[0] if roots else bpy.context.selected_objects[0]
-        if fname.lower().endswith(".fbx"):
-            bpy.ops.import_scene.fbx(filepath=os.path.join(models_dir, fname))
-            roots = [o for o in bpy.context.selected_objects if o.parent is None]
-            return roots[0] if roots else bpy.context.selected_objects[0]
+            bpy.ops.import_scene.gltf(filepath=path)
+        else:
+            bpy.ops.import_scene.fbx(filepath=path)
+        
+        roots = [o for o in bpy.context.selected_objects if o.parent is None]
+        return roots[0] if roots else bpy.context.selected_objects[0]
 
+    # Model bulunamazsa acil durum küpü (placeholder)
     bpy.ops.mesh.primitive_cube_add(size=0.3, location=(0, 0, 0))
     body = bpy.context.object
     body.name = "drone_body"
