@@ -6,11 +6,10 @@ Sentetik veriyle YOLO modeli egitir. Ultralytics kutuphanesi gerekir:
     pip install ultralytics
 
 outputs/images + outputs/labels ciftlerini train/val olarak boler,
-dataset.yaml uretir, yolov8n egitir ve mAP'i raporlar.
+dataset.yaml uretir, YOLO egitir ve mAP'i raporlar.
 
 Kullanim:
-    python scripts/train_yolo.py               # varsayilan 50 epoch
-    python scripts/train_yolo.py --epochs 100
+    python scripts/train_yolo.py --src outputs_v5b --epochs 50
 """
 
 import os
@@ -26,15 +25,14 @@ if "--src" in sys.argv:
                            sys.argv[sys.argv.index("--src") + 1])
 DATASET_DIR = os.path.join(os.path.dirname(OUTPUTS), "dataset")
 VAL_SPLIT = 0.2
-SEED = 42  # sabit split: blur oncesi/sonrasi mAP karsilastirmasi icin sart
+SEED = 42  # sabit split: karsilastirma tutarliligi icin sart
 
 
 def build_dataset():
     """outputs/images + outputs/labels'i train/val klasorlerine boler.
 
     - Etiketi olmayan goruntuleri atlar (uyari basar, cokmez)
-    - Prefix bazli stratified split: 'drone_' ve 'thermal_' gruplari
-      ayri ayri bolunur, val'e ikisinden de ornek duser
+    - Prefix bazli stratified split: gruplar ayri bolunur, val'e hepsinden duser
     - Eski dataset/ klasorunu siler (parti karismasin)
     """
     random.seed(SEED)
@@ -56,7 +54,7 @@ def build_dataset():
         print(f"UYARI: {len(missing)} goruntunun etiketi yok, atlandi "
               f"(ornek: {missing[0]}) — pipeline'i kontrol et.")
 
-    # prefix bazli grupla (drone_ / thermal_ ...)
+    # prefix bazli grupla (drone_ / thermal_ / negative_ ...)
     groups = {}
     for fname in valid:
         prefix = fname.split("_")[0]
@@ -97,23 +95,24 @@ def build_dataset():
 
 
 def train(yaml_path, epochs=50):
-    # yolov8n.pt: en kucuk/hizli model, ilk denemeler icin ideal.
-    # Daha sonra yolov8s.pt / yolov8m.pt ile dogruluk artirilabilir.
-    model = YOLO("yolov8n.pt")
+    # yolov8s.pt: v5d denemesi. Veri artik zengin (5 siluet, ~3467 gor.),
+    # buyuk model bu cesitliligi sindirip birkac puan verebilir.
+    model = YOLO("yolov8s.pt")
     model.train(
         data=yaml_path,
         epochs=epochs,
         imgsz=640,
         patience=10,
-        device=0,       # RTX 4070
+        device=0,
         batch=16,
         seed=SEED,
+        save_period=5,
     )
     return model
 
 
 def report(model, yaml_path):
-    """Egitim sonrasi val metriklerini net bas — satis sayfasinin cekirdegi."""
+    """Egitim sonrasi val metriklerini net bas."""
     metrics = model.val(data=yaml_path)
     print("\n" + "=" * 40)
     print(f"mAP50      : {metrics.box.map50:.4f}")

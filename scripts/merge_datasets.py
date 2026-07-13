@@ -1,14 +1,16 @@
-"""outputs_v1_blur + outputs_blur'u tek klasorde birlestirir (ad cakismasini cozer)."""
+"""outputs (yeni v5b partisi) + outputs_merged (eski 817) -> outputs_merged_v5b.
+Ad cakismasi kaynak-tag ile cozulur; eski setler ezilmez."""
 import os
 import shutil
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCES = {
-    "v1": os.path.join(BASE, "outputs_v1_blur"),
-    "v2": os.path.join(BASE, "outputs_blur"),
+    # tag: kaynak klasor
+    "old": os.path.join(BASE, "outputs_merged"),   # eski 817 (v3 seti)
+    "v5b": os.path.join(BASE, "outputs"),           # yeni 2650 parti
 }
-DST_IMG = os.path.join(BASE, "outputs_merged", "images")
-DST_LBL = os.path.join(BASE, "outputs_merged", "labels")
+DST_IMG = os.path.join(BASE, "outputs_merged_v5b", "images")
+DST_LBL = os.path.join(BASE, "outputs_merged_v5b", "labels")
 
 os.makedirs(DST_IMG, exist_ok=True)
 os.makedirs(DST_LBL, exist_ok=True)
@@ -20,20 +22,23 @@ for tag, src in SOURCES.items():
     if not os.path.isdir(img_dir):
         print(f"ATLANDI (yok): {img_dir}")
         continue
-    n = 0
+    n, no_lbl = 0, 0
     for fname in os.listdir(img_dir):
         if not fname.lower().endswith(".png"):
             continue
         base, ext = os.path.splitext(fname)
-        # drone_0001 -> dronev1_0001 (prefix'li stratified split korunur)
+        # prefix'i koru (stratified split icin), araya kaynak-tag ekle:
+        # drone_0001 -> drone_v5b_0001 ; thermalv2_0005 -> thermalv2_old_0005
         prefix, rest = base.split("_", 1)
-        new_base = f"{prefix}{tag}_{rest}"
+        new_base = f"{prefix}_{tag}_{rest}"
         shutil.copy(os.path.join(img_dir, fname), os.path.join(DST_IMG, new_base + ext))
         lbl = os.path.join(lbl_dir, base + ".txt")
         if os.path.exists(lbl):
             shutil.copy(lbl, os.path.join(DST_LBL, new_base + ".txt"))
+        else:
+            no_lbl += 1
         n += 1
-    print(f"{tag}: {n} goruntu")
+    print(f"{tag}: {n} goruntu ({no_lbl} etiketsiz)")
     total += n
 
 print(f"Toplam: {total} -> {DST_IMG}")

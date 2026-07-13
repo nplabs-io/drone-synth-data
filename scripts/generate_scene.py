@@ -11,6 +11,14 @@ Ne yapar:
 3. Kamerayi secilen SENARYOYA gore konumlandirir (yakin/uzak)
 4. RGB veya Termal render alir
 5. Drone'un 2D kutusunu hesaplayip YOLO etiketi yazar
+
+Yeni (v5b):
+- THERMAL_MAP mesh VEYA materyal adina bakar (5 model destegi)
+- --model dosya.glb ile belirli modeli zorlama (termal dogrulama icin)
+- --tag isim ile dosya adina etiket ekleme (dogrulama ciktilari ezilmesin)
+- Model normalizasyonu: her model yuklenince gercek merkezine pivotlanir ve
+  gercekci fiziksel boyuta olceklenir (Sketchfab olcek/merkez bozuklugu fix)
+- Negatif ornek destegi (--no-drone 1)
 """
 
 import bpy
@@ -37,42 +45,87 @@ MIN_BOX_SIZE = 0.005      # ~3 piksel; bundan kucuk kutular etiketlenmez
 # ---------------------------------------------------------------------------
 SCENARIOS = {
     "standard": {
-        "cam_distance": (4.0, 9.0),      
-        "cam_elevation": (-0.25, 0.55),  
-        "target_offset": 0.12,           
-        "drone_altitude": (1.0, 4.0),    
+        "cam_distance": (4.0, 9.0),
+        "cam_elevation": (-0.25, 0.55),
+        "target_offset": 0.12,
+        "drone_altitude": (1.0, 4.0),
     },
     "long_range": {
         "cam_distance": (15.0, 60.0),
         "cam_elevation": (-0.05, 0.35),
-        "target_offset": 0.18,           
+        "target_offset": 0.18,
         "drone_altitude": (5.0, 25.0),
     },
 }
 
 # ---------------------------------------------------------------------------
-# TERMAL HARİTA (Mesh adi -> Sicaklik) 0=soguk/siyah, 1=sicak/beyaz
+# MODEL BOYUTLARI (metre, en genis olcu — pervane dahil)
+# Sketchfab modelleri rastgele olcekte gelir; yuklemede bu boyuta normalize edilir.
+# ---------------------------------------------------------------------------
+MODEL_TARGET_SIZE = {
+    "quadcopter_drone.glb":  0.50,
+    "dji_fpv_combo.glb":     0.35,
+    "dji_mavic_3.glb":       0.45,
+    "dji_phantom_4.glb":     0.40,
+    "fpv_racing_drone.glb":  0.30,
+}
+DEFAULT_TARGET_SIZE = 0.40
+
+# ---------------------------------------------------------------------------
+# TERMAL HARİTA (mesh VEYA materyal adi -> Sicaklik) 0=soguk, 1=sicak
+# Ilk eslesen kazanir — ozel anahtarlar listede one yazilir.
 # ---------------------------------------------------------------------------
 THERMAL_MAP = [
-    ("rotor",        1.00),  # Eski beyaz drone motorlari
-    ("object_4",     0.90),  # FPV kol (jibi) - motorlar kol uclarinda, sicak
+    # --- DJI FPV combo (materyal adlari, Cince) ---
+    ("jiangye",     0.06),  # pervane (DUZELTME: eskiden object_7-10=1.00 idi, yanlisti)
+    ("jibi",        0.90),  # kol — motorlar kolda, sicak
+    ("neibu",       0.85),  # ic aksam
+    ("jishen",      0.45),  # govde
+    ("boli",        0.12),  # cam
+    ("stingray",    0.45),  # govde kaplama
+
+    # --- FPV racing (materyal adlari) ---
+    ("mocor",       1.00),  # Mocor_and_caps = motorlar
+    ("motherboard", 0.85),
+    ("cpu",         0.85),
+    ("battery",     0.80),
+    ("receiver",    0.65),
+    ("wire",        0.55),  # "red"/"black" anahtarlarindan ONCE olmali
+    ("antena",      0.30),
+    ("camera_lens", 0.14),
+
+    # --- DJI Phantom 4 (renk bazli materyaller — GORSEL DOGRULAMA SART) ---
+    ("metall",      0.95),  # 4 adet Metall mesh = muhtemel 4 motor
+    ("hole",        0.50),  # havalandirma?
+    ("bolt",        0.40),
+    ("main_white",  0.35),
+    ("white",       0.33),
+    ("grey",        0.30),
+    ("green",       0.35),  # govde serit boyasi
+    ("red",         0.35),  # govde serit boyasi
+    ("black",       0.30),
+    ("phong1",      0.15),  # gimbal cami (tahmin)
+    ("blinn4",      0.25),
+    ("lambert1",    0.20),
+
+    # --- Eski beyaz quadcopter (mesh adlari) ---
+    ("rotor",        1.00),
     ("diod",         0.85),
-    ("object_6",     0.85),  # FPV ic aksam/elektronik (neibu) - sicak cekirdek
-    ("object_2",     0.45),  # FPV govde
-    ("object_5",     0.45),  # FPV govde (jishen)
-    ("quadrocopter", 0.30),  # Eski beyaz drone govdesi
+    ("quadrocopter", 0.30),
     ("sidepart",     0.26),
     ("cam",          0.22),
     ("lens",         0.14),
     ("glass",        0.12),
-    ("object_3",     0.12),  # FPV cam (boli)
     ("leg",          0.10),
     ("propeller",    0.06),
-    ("object_7",     0.06),  # FPV pervane (jiangye)
-    ("object_8",     0.06),
-    ("object_9",     0.06),
-    ("object_10",    0.06),
 ]
+
+# Isimden ayristirilamayan modeller icin tek parca govde isisi
+MODEL_DEFAULT_HEAT = {
+    "dji_mavic_3.glb": 0.40,   # tum materyaller "material_0" — bilgi yok
+}
+DEFAULT_HEAT = 0.20
+
 
 def get_arg(flag, default):
     argv = sys.argv
@@ -105,7 +158,7 @@ def setup_world():
     world.use_nodes = True
     nt = world.node_tree
     nt.nodes.clear()
-    
+
     bg = nt.nodes.new("ShaderNodeBackground")
     out = nt.nodes.new("ShaderNodeOutputWorld")
     nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
@@ -113,7 +166,7 @@ def setup_world():
     hdris = ([f for f in os.listdir(HDRI_DIR)
               if f.lower().endswith((".hdr", ".exr"))]
              if os.path.isdir(HDRI_DIR) else [])
-             
+
     if hdris:
         env = nt.nodes.new("ShaderNodeTexEnvironment")
         env.image = bpy.data.images.load(
@@ -138,7 +191,7 @@ def setup_world():
         else:  # dusk
             color = (random.uniform(0.6, 0.9), random.uniform(0.3, 0.5), random.uniform(0.3, 0.6), 1.0)
             strength = random.uniform(0.3, 0.6)
-            
+
         bg.inputs["Color"].default_value = color
         bg.inputs["Strength"].default_value = strength
         return False
@@ -158,35 +211,42 @@ def add_ground():
     pass
 
 # --- TERMAL SAHNE KURULUMU ---
-def apply_thermal_materials(drone):
-    """Tum mesh'lerin malzemesini isim bazli gri emission ile degistirir."""
+def apply_thermal_materials(drone, model_fname=""):
+    """Mesh VEYA materyal adina gore gri emission atar."""
+    default_heat = MODEL_DEFAULT_HEAT.get(model_fname.lower(), DEFAULT_HEAT)
+
     for obj in [drone] + list(drone.children_recursive):
         if obj.type != "MESH":
             continue
-            
-        heat = 0.20  # 1. DEĞİŞİKLİK: Varsayılan ısı düşürüldü (soğuk/karanlık gövde)
-        lname = obj.name.lower()
+
+        # mesh adi + tum materyal adlarini tek metinde topla
+        names = obj.name.lower()
+        for m in obj.data.materials:
+            if m:
+                names += " " + m.name.lower()
+
+        heat = default_heat
         for key, val in THERMAL_MAP:
-            if key in lname:
+            if key in names:
                 heat = val
                 break
-                
+
         heat = min(1.0, heat * random.uniform(0.85, 1.15))  # sensor sapmasi
-        
+
         mat = bpy.data.materials.new(f"thermal_{obj.name}")
         mat.use_nodes = True
         nt = mat.node_tree
         nt.nodes.clear()
-        
+
         em = nt.nodes.new("ShaderNodeEmission")
         em.inputs["Color"].default_value = (heat, heat, heat, 1.0)
-        
-        # 2. DEĞİŞİKLİK: Sadece çok sıcak olanlar (motorlar) kamerada parlasın (patlasın)
+
+        # Sadece cok sicak olanlar (motorlar) kamerada parlasin
         em.inputs["Strength"].default_value = 3.0 if heat >= 0.85 else 1.0
-        
+
         out = nt.nodes.new("ShaderNodeOutputMaterial")
         nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
-        
+
         obj.data.materials.clear()
         obj.data.materials.append(mat)
 
@@ -197,12 +257,11 @@ def setup_world_thermal():
     world.use_nodes = True
     nt = world.node_tree
     nt.nodes.clear()
-    
+
     bg = nt.nodes.new("ShaderNodeBackground")
     out = nt.nodes.new("ShaderNodeOutputWorld")
     nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
-    
-    # 3. DEĞİŞİKLİK: Gökyüzü iyice karartıldı
+
     g = random.uniform(0.0, 0.03)
     bg.inputs["Color"].default_value = (g, g, g, 1.0)
     bg.inputs["Strength"].default_value = 1.0
@@ -212,42 +271,88 @@ def add_ground_thermal():
     bpy.ops.mesh.primitive_plane_add(size=200, location=(0, 0, 0))
     ground = bpy.context.object
     ground.name = "ground"
-    
+
     mat = bpy.data.materials.new("ground_thermal")
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
-    
+
     em = nt.nodes.new("ShaderNodeEmission")
-    
-    # 4. DEĞİŞİKLİK: Zemin koyulaştırıldı
+
     g = random.uniform(0.04, 0.12)
     em.inputs["Color"].default_value = (g, g, g, 1.0)
-    
+
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
     ground.data.materials.append(mat)
 
 # --- DRONE VE KAMERA ---
+def mesh_bounds(root):
+    """root + tum cocuk mesh'lerin dunya-uzayi kutusu: (merkez, en_buyuk_kenar)."""
+    from mathutils import Vector
+    bpy.context.view_layer.update()
+    xs, ys, zs = [], [], []
+    for obj in [root] + list(root.children_recursive):
+        if obj.type != "MESH":
+            continue
+        for corner in obj.bound_box:
+            w = obj.matrix_world @ Vector(corner)
+            xs.append(w.x); ys.append(w.y); zs.append(w.z)
+    if not xs:
+        return None, 0.0
+    center = Vector(((max(xs) + min(xs)) / 2,
+                     (max(ys) + min(ys)) / 2,
+                     (max(zs) + min(zs)) / 2))
+    size = max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs))
+    return center, size
+
+
+def normalize_drone(root, fname):
+    """Modeli pivot empty'e baglar, gercek merkezine alir, hedef boyuta olcekler.
+
+    Sketchfab modelleri rastgele olcekte/merkezle gelir (Mavic 3 bu yuzden
+    kadraja girmiyordu). Donen obje: pivot (yeni 'drone' koku).
+    """
+    center, size = mesh_bounds(root)
+    if center is None or size <= 0:
+        return root  # mesh yoksa dokunma
+
+    bpy.ops.object.empty_add(location=center)
+    pivot = bpy.context.object
+    pivot.name = "drone_pivot"
+    root.parent = pivot
+    root.matrix_parent_inverse = pivot.matrix_world.inverted()
+
+    target = MODEL_TARGET_SIZE.get(fname.lower(), DEFAULT_TARGET_SIZE)
+    f = target / size
+    pivot.scale = (f, f, f)
+    pivot.location = (0.0, 0.0, 0.0)   # mesh merkezi artik dunya orijininde
+    bpy.context.view_layer.update()
+    return pivot
+
+
 def load_or_placeholder_drone():
-    import random
     models_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
     candidates = ([f for f in os.listdir(models_dir)
                    if f.lower().endswith((".glb", ".fbx"))]
                   if os.path.isdir(models_dir) else [])
-    
+
     if candidates:
-        fname = random.choice(candidates)
+        forced = get_arg("--model", "")
+        fname = forced if forced in candidates else random.choice(candidates)
+        bpy.types.Scene.last_model_fname = fname  # termal harita icin
         path = os.path.join(models_dir, fname)
         if fname.lower().endswith(".glb"):
             bpy.ops.import_scene.gltf(filepath=path)
         else:
             bpy.ops.import_scene.fbx(filepath=path)
-        
+
         roots = [o for o in bpy.context.selected_objects if o.parent is None]
-        return roots[0] if roots else bpy.context.selected_objects[0]
+        root = roots[0] if roots else bpy.context.selected_objects[0]
+        return normalize_drone(root, fname)
 
     # Model bulunamazsa acil durum küpü (placeholder)
+    bpy.types.Scene.last_model_fname = ""
     bpy.ops.mesh.primitive_cube_add(size=0.3, location=(0, 0, 0))
     body = bpy.context.object
     body.name = "drone_body"
@@ -281,7 +386,7 @@ def setup_camera(target, scenario):
         d * math.cos(elevation) * math.sin(azimuth),
         d * math.sin(elevation),
     ))
-    cam_loc.z = max(cam_loc.z, 0.3) 
+    cam_loc.z = max(cam_loc.z, 0.3)
 
     bpy.ops.object.camera_add(location=cam_loc)
     cam = bpy.context.object
@@ -360,14 +465,20 @@ def main():
     count = int(get_arg("--count", "5"))
     scenario_mode = get_arg("--scenario", "mix")
     mode = get_arg("--mode", "rgb")
-    
+    tag = get_arg("--tag", "")
+    no_drone = get_arg("--no-drone", "0") == "1"
+
     prefix = "thermal" if mode == "thermal" else "drone"
+    if no_drone:
+        prefix = "negative"
+    if tag:
+        prefix = f"{prefix}_{tag}"
 
     # Termalde ham kontrast lazim; AgX ton eslemesi griye ezer
     vs = bpy.context.scene.view_settings
     vs.view_transform = "Standard" if mode == "thermal" else "AgX"
     vs.look = "None"
-    
+
     os.makedirs(IMG_DIR, exist_ok=True)
     os.makedirs(LABEL_DIR, exist_ok=True)
 
@@ -376,25 +487,39 @@ def main():
         scen = SCENARIOS[scen_name]
 
         clear_scene()
-        
+
         if mode == "thermal":
             setup_world_thermal()
             add_ground_thermal()
-            drone = load_or_placeholder_drone()
-            apply_thermal_materials(drone)
         else:
             used_hdri = setup_world()
             add_sun()
             if not used_hdri:
                 add_ground()
+
+        if no_drone:
+            # Kus/negatif sahne: drone yok, HDRI'daki dogal icerik fon olur.
+            # Kamera bos gokyuzune/ufka bakar, etiket bos yazilir.
+            bpy.ops.object.empty_add(location=(0, 0, random.uniform(1.5, 8.0)))
+            drone = bpy.context.object   # kamera hedefi olarak sahte nokta
+        else:
             drone = load_or_placeholder_drone()
-            
-        randomize_drone_pose(drone, scen)
+            if mode == "thermal":
+                fname = getattr(bpy.types.Scene, "last_model_fname", "")
+                apply_thermal_materials(drone, fname)
+            randomize_drone_pose(drone, scen)
+
         cam = setup_camera(drone, scen)
 
         render_image(i, prefix)
+
+        if no_drone:
+            write_empty_label(i, prefix)
+            print(f"[{i+1}/{count}] ({scen_name}) NEGATIF sahne — bos etiket")
+            continue
+
         bbox = compute_yolo_bbox(drone, cam, bpy.context.scene)
-        
+
         if bbox is None:
             write_empty_label(i, prefix)
             print(f"[{i+1}/{count}] ({scen_name}) drone gorunmuyor — bos etiket")
