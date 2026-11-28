@@ -235,3 +235,12 @@ assets/hdri/
 *.jpg
 *.jpeg
 *.cache
+real_data/
+
+# uretim ve egitim ciktilari (buyuk, git'e girmez)
+outputs*/
+dataset_*/
+runs/
+kalibrasyon/
+kalibrasyon.zip
+*.pt

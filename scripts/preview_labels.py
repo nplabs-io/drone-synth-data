@@ -1,27 +1,23 @@
 """
-preview_labels.py — v5a
-=======================
-outputs_v5a/images + outputs_v5a/labels ciftlerini okur, YOLO kutusunu
-goruntunun uzerine cizer ve outputs_v5a/preview/ klasorune kaydeder.
-Etiketleri gozle toplu dogrulamak icin.
+preview_labels.py
+=================
+<src>/images + <src>/labels ciftlerini okur, YOLO kutusunu goruntunun
+uzerine cizer ve <src>/preview/ klasorune kaydeder. Etiketleri gozle
+toplu dogrulamak icin.
 
-Blender'a GEREK YOK — normal Python ile calisir:
+Blender'a GEREK YOK:
+    python scripts/preview_labels.py                      # varsayilan: outputs
+    python scripts/preview_labels.py --src outputs_dtest
 
-    python scripts/preview_labels.py
-
-Bos etiketli (negatif ornek) goruntulere "NEGATIF" yazar, boylece
-onlar da gozden gecirilebilir.
+Bos etiketli (negatif ornek) goruntulere "NEGATIF" yazar.
 """
 
+import argparse
 import os
 
 from PIL import Image, ImageDraw
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-IMG_DIR = os.path.join(BASE, "outputs_v5a", "images")
-LABEL_DIR = os.path.join(BASE, "outputs_v5a", "labels")
-PREVIEW_DIR = os.path.join(BASE, "outputs_v5a", "preview")
-
 BOX_COLOR = (255, 40, 40)   # kirmizi
 LINE_WIDTH = 2
 
@@ -36,18 +32,26 @@ def yolo_to_pixels(x_c, y_c, w, h, img_w, img_h):
 
 
 def main():
-    os.makedirs(PREVIEW_DIR, exist_ok=True)
-    images = sorted(f for f in os.listdir(IMG_DIR) if f.lower().endswith(".png"))
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--src", default="outputs", help="images/ ve labels/ iceren klasor")
+    args = ap.parse_args()
+    src = args.src if os.path.isabs(args.src) else os.path.join(BASE, args.src)
+    img_dir = os.path.join(src, "images")
+    label_dir = os.path.join(src, "labels")
+    preview_dir = os.path.join(src, "preview")
+
+    os.makedirs(preview_dir, exist_ok=True)
+    images = sorted(f for f in os.listdir(img_dir) if f.lower().endswith(".png"))
     if not images:
-        print(f"Goruntu bulunamadi: {IMG_DIR}")
+        print(f"Goruntu bulunamadi: {img_dir}")
         return
 
     n_boxed, n_negative, n_missing = 0, 0, 0
     for fname in images:
         base = os.path.splitext(fname)[0]
-        label_path = os.path.join(LABEL_DIR, base + ".txt")
+        label_path = os.path.join(label_dir, base + ".txt")
 
-        img = Image.open(os.path.join(IMG_DIR, fname)).convert("RGB")
+        img = Image.open(os.path.join(img_dir, fname)).convert("RGB")
         draw = ImageDraw.Draw(img)
 
         if not os.path.exists(label_path):
@@ -68,9 +72,9 @@ def main():
                     draw.text((box[0], max(0, box[1] - 14)), f"cls {cls}", fill=BOX_COLOR)
                 n_boxed += 1
 
-        img.save(os.path.join(PREVIEW_DIR, fname))
+        img.save(os.path.join(preview_dir, fname))
 
-    print(f"Bitti -> {PREVIEW_DIR}")
+    print(f"Bitti -> {preview_dir}")
     print(f"  kutulu: {n_boxed}  negatif: {n_negative}  etiketsiz: {n_missing}")
     if n_missing:
         print("  UYARI: etiketsiz goruntu var — pipeline'da sorun olabilir!")
