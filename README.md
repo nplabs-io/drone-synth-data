@@ -117,4 +117,4 @@ DJI and product names are trademarks of their owners. This project is not affili
 
 Code: **AGPL-3.0** (see `LICENSE`). This project uses Ultralytics YOLO, which is distributed under AGPL-3.0.
 
-Author: Bekir Aksekili (NPLABs) — X: @aksekili_ai
+Author: NPLABs — X: @aksekili_ai
