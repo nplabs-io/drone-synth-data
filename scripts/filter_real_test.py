@@ -4,8 +4,8 @@ Sonuc: real_test_curated\ klasoru (surveillance-benzeri goruntuler)."""
 import os
 import shutil
 
-SRC = r"D:\Program Files(19)\drone-synth-data\real_test\all dataset v2"
-DST = r"D:\Program Files(19)\drone-synth-data\real_test_curated"
+SRC = r"real_test/all dataset v2"
+DST = r"real_test_curated"
 MAX_BOX = 0.35  # genislik veya yukseklik bunu asarsa = yakin cekim, ele
 
 kept, dropped = 0, 0

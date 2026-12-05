@@ -1,15 +1,15 @@
 """Tum modelleri kurate edilmis gercek sette kiyaslar."""
 from ultralytics import YOLO
 
-REAL_YAML = r"D:\Program Files(19)\drone-synth-data\real_curated.yaml"
+REAL_YAML = r"real_curated.yaml"
 
 MODELS = {
-    "v5b ep50 (n, uretim)": r"D:\Program Files(19)\drone-synth-data\runs\detect\train3\weights\best.pt",
-    "v5d s ep30":           r"D:\Program Files(19)\drone-synth-data\runs\detect\train5\weights\epoch30.pt",
-    "v5d s ep40":           r"D:\Program Files(19)\drone-synth-data\runs\detect\train5\weights\epoch40.pt",
-    "v5d s ep45":           r"D:\Program Files(19)\drone-synth-data\runs\detect\train5\weights\epoch45.pt",
-    "v5d s ep50 (last)":    r"D:\Program Files(19)\drone-synth-data\runs\detect\train5\weights\last.pt",
-    "v5d s best":           r"D:\Program Files(19)\drone-synth-data\runs\detect\train5\weights\best.pt",
+    "v5b ep50 (n, uretim)": r"runs/detect/train3/weights/best.pt",
+    "v5d s ep30":           r"runs/detect/train5/weights/epoch30.pt",
+    "v5d s ep40":           r"runs/detect/train5/weights/epoch40.pt",
+    "v5d s ep45":           r"runs/detect/train5/weights/epoch45.pt",
+    "v5d s ep50 (last)":    r"runs/detect/train5/weights/last.pt",
+    "v5d s best":           r"runs/detect/train5/weights/best.pt",
 }
 
 if __name__ == "__main__":

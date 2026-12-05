@@ -96,7 +96,7 @@ Related work: Liiv et al., arXiv:2608.17799 (2026) ran a similar synthetic-pretr
 | `scripts/eval_thermal_baseline.py` | Evaluation on the frozen test split |
 | `scripts/secim_abc.py`, `run_abc.py`, `ek_analiz_abc.py` | The A/B/C experiment: selection, 18 runs, summary, per-session and multi-threshold analysis |
 
-Other files in `scripts/` and the root are earlier helpers (some contain local Windows paths) kept for history. Code comments are mostly in Turkish.
+Other files in `scripts/` and the root are earlier helpers kept for history; their paths are relative to the repo root. Code comments are mostly in Turkish.
 
 Not included: 3D models, HDRIs, rendered images, real data, trained weights.
 

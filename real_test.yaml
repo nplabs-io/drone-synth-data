@@ -1,4 +1,4 @@
-path: D:/Program Files(19)/drone-synth-data/real_test/all dataset v2
+path: real_test/all dataset v2  # relative to the repo root (run from there); point to your own copy
 train: train/images
 val: valid/images
 test: test/images

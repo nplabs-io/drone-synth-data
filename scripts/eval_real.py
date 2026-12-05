@@ -1,8 +1,8 @@
 """Sentetik-egitimli modeli GERCEK drone goruntulerinde test eder."""
 from ultralytics import YOLO
 
-WEIGHTS = r"D:\Stable difuzyon\runs\detect\train4\weights\best.pt"
-REAL_YAML = r"D:\Program Files(19)\drone-synth-data\real_test.yaml"
+WEIGHTS = r"runs/detect/train4/weights/best.pt"
+REAL_YAML = r"real_test.yaml"
 
 if __name__ == "__main__":
     model = YOLO(WEIGHTS)
