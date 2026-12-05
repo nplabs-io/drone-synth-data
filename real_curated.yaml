@@ -1,4 +1,4 @@
-path: D:/Program Files(19)/drone-synth-data/real_test_curated
+path: real_test_curated  # relative to the repo root (run from there); point to your own copy
 train: test/images
 val: valid/images
 test: test/images

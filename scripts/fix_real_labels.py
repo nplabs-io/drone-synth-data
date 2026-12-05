@@ -1,7 +1,7 @@
 """Gercek test setindeki tum siniflari 0'a indirger (Dron/Dron2 -> drone)."""
 import os
 
-REAL_DIR = r"D:\Program Files(19)\drone-synth-data\real_test\all dataset v2"
+REAL_DIR = r"real_test/all dataset v2"
 
 changed = 0
 for split in ["train", "valid", "test"]:

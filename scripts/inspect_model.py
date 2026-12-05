@@ -1,7 +1,7 @@
 """Yeni modelin mesh/materyal isimlerini listeler (THERMAL_MAP icin)."""
 import bpy
 
-MODEL = r"D:\Program Files(19)\drone-synth-data\models\dji_fpv_combo.glb"  # dosya adini kendi indirdiginle degistir
+MODEL = r"models/dji_fpv_combo.glb"  # dosya adini kendi indirdiginle degistir
 
 bpy.ops.object.select_all(action="SELECT")
 bpy.ops.object.delete(use_global=False)
