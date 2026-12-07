@@ -82,7 +82,7 @@ Before moving to the Svanström data, I evaluated on an earlier public drone tes
 - 1,149 of 1,298 test images (88.5%) had a near-identical image in the training split (Hamming distance ≤ 5); 248 were identical.
 - 74% of the test set fell into groups of similar frames (Hamming distance ≤ 10); the largest group had 198 frames.
 
-I retired that test set. No number in this README comes from it. This is a property of how video frames end up in random splits, not a criticism of the dataset authors.
+I retired that test set. No number in this README comes from it. I note it as a lesson about checking test sets, not as criticism of the dataset authors.
 
 ### Rendering bug: the drone was in the ground
 
