@@ -73,6 +73,21 @@ Related work: Liiv et al., arXiv:2608.17799 (2026) ran a similar synthetic-pretr
 
 ---
 
+## Method notes
+
+### Earlier test set: leakage audit
+
+Before moving to the Svanström data, I evaluated on an earlier public drone test set. `scripts/audit_leakage.py` computes a perceptual hash (dHash) for every image and compares test images with training images:
+
+- 1,149 of 1,298 test images (88.5%) had a near-identical image in the training split (Hamming distance ≤ 5); 248 were identical.
+- 74% of the test set fell into groups of similar frames (Hamming distance ≤ 10); the largest group had 198 frames.
+
+I retired that test set. No number in this README comes from it. This is a property of how video frames end up in random splits, not a criticism of the dataset authors.
+
+### Rendering bug: the drone was in the ground
+
+For months the scene generator never read the altitude setting, so in the renders the drone sat in the ground instead of in the air. The config looked right; the images were not. Lesson: inspect generated samples (`scripts/preview_labels.py`), not only the config.
+
 ## Recipe
 
 - Synthetic data: Blender 5.1.2, 5 drone models, Poly Haven HDRIs, ground-to-air camera, optional hot distractors (`distractors.py`), YOLO labels written automatically.
@@ -106,10 +121,11 @@ Not included: 3D models, HDRIs, rendered images, real data, trained weights.
 - **Poly Haven** HDRIs, CC0.
 - **Sketchfab drone models** (used for rendering, not distributed here), CC Attribution:
   - "Quadcopter drone" by Annelida — https://sketchfab.com/3d-models/quadcopter-drone-ca8f0f70a1014e77a6777dc248e9bf5a (this file appeared in an early commit of this repository's history)
-  - "DJI FPV Combo" by lewis.z
-  - "DJI Mavic 3" by llirikslon
-  - "DJI Phantom 4" by dimazzis
-  - "FPV Racing Drone" by jbabs
+  - "Dji fpv combo" by lewis.z — https://sketchfab.com/models/7fcc4bad7b5a4f298f7677522312360f
+  - "DJI Mavic 3" by llirikslon — https://sketchfab.com/models/c5a5abae1dea468ab73b1bdc7d616fa6
+  - "Dji phantom 4" by dimazzis — https://sketchfab.com/models/a24ca9c170874ca1a81da2de21e7945c
+  - "FPV Racing Drone" by jbabs — https://sketchfab.com/models/22f2ba667d6a4b7eaebd05539cb9ffb9
+  - License for all five: CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: rendered in Blender with a thermal-look material; the models themselves are not redistributed.
 
 DJI and product names are trademarks of their owners. This project is not affiliated with or endorsed by DJI or any manufacturer.
 
